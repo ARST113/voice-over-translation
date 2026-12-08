@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   getHtml5CaptionTracks,
   getHtml5TranslationSource,
+  getStableHtml5MediaId,
   isUniversalHtml5Site,
   resolveHtml5MediaUrl,
 } from "../src/universal/html5";
@@ -63,7 +64,9 @@ test("rejects private network URLs and embedded URL credentials", () => {
     resolveHtml5MediaUrl(makeVideo({ currentSrc: "http://100.64.0.1/a.mp4" })),
   ).toBeNull();
   expect(
-    resolveHtml5MediaUrl(makeVideo({ currentSrc: "https://user:pass@cdn.example/a.mp4" })),
+    resolveHtml5MediaUrl(
+      makeVideo({ currentSrc: "https://user:pass@cdn.example/a.mp4" }),
+    ),
   ).toBeNull();
 });
 
@@ -154,7 +157,7 @@ test("uses the documented video_file_url hint for MP4 on an unknown site", () =>
   const media = "https://cdn.example/clip.mp4?token=temporary";
   expect(getHtml5TranslationSource(video, media)).toEqual({
     url: "https://site.example/video?id=23",
-    videoId: media,
+    videoId: "https://cdn.example/clip.mp4",
     translationHelp: [{ target: "video_file_url", targetUrl: media }],
   });
 });
@@ -164,7 +167,7 @@ test("handles signed MP4 URLs with a trailing slash", () => {
   const media = "https://cdn.example/video.mp4/?v-acctoken=temporary";
   expect(getHtml5TranslationSource(video, media)).toEqual({
     url: "https://site.example/page/",
-    videoId: media,
+    videoId: "https://cdn.example/video.mp4/",
     translationHelp: [{ target: "video_file_url", targetUrl: media }],
   });
 });
@@ -178,10 +181,62 @@ test("does not mislabel HLS/DASH URLs as a direct video file", () => {
   ]) {
     expect(getHtml5TranslationSource(video, media)).toEqual({
       url: media,
-      videoId: media,
+      videoId: media.replace("?token=temp", ""),
       translationHelp: null,
     });
   }
+});
+
+test("keeps VOT identity stable as signed CDN query parameters rotate", () => {
+  const video = makeVideo();
+  const first = "https://cdn.example/file.mp4?video=123&v-acctoken=one&rnd=111";
+  const second =
+    "https://cdn.example/file.mp4?video=123&v-acctoken=two&rnd=222";
+  expect(getStableHtml5MediaId(video, first)).toEqual(
+    getStableHtml5MediaId(video, second),
+  );
+  expect(getStableHtml5MediaId(video, second)).toBe(
+    "https://cdn.example/file.mp4?video=123",
+  );
+  expect(getHtml5TranslationSource(video, first).translationHelp).toEqual([
+    { target: "video_file_url", targetUrl: first },
+  ]);
+  expect(getHtml5TranslationSource(video, second).translationHelp).toEqual([
+    { target: "video_file_url", targetUrl: second },
+  ]);
+});
+
+test("KVS get_file identity survives rotating signed path components", () => {
+  const video = makeVideo({
+    ownerDocument: {
+      baseURI: "https://site.example/video/episode-123",
+      location: { href: "https://site.example/video/episode-123#player" },
+    },
+  });
+  const first =
+    "https://cdn.example/get_file/1/signed-one/22150_360.mp4/?v-acctoken=abc";
+  const second =
+    "https://cdn.example/get_file/1/signed-two/22150_360.mp4/?v-acctoken=def";
+  const id =
+    "html5:https://site.example/video/episode-123::cdn.example::22150_360.mp4";
+  expect(getStableHtml5MediaId(video, first)).toBe(id);
+  expect(getStableHtml5MediaId(video, second)).toBe(id);
+  expect(getHtml5TranslationSource(video, second).videoId).toBe(id);
+});
+
+test("different videos on the same KVS page do not share an identity", () => {
+  const video = makeVideo();
+  expect(
+    getStableHtml5MediaId(
+      video,
+      "https://cdn.example/get_file/1/a/123_360.mp4/",
+    ),
+  ).not.toBe(
+    getStableHtml5MediaId(
+      video,
+      "https://cdn.example/get_file/1/a/124_360.mp4/",
+    ),
+  );
 });
 
 test("retains direct media URL if the page is local or non-HTTP", () => {

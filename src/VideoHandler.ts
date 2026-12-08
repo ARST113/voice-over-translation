@@ -45,6 +45,7 @@ import type { VideoData } from "./types/videoHandler";
 import { UIManager } from "./ui/manager";
 import { isSameOverlayMount } from "./ui/mount";
 import { OverlayVisibilityController } from "./ui/overlayVisibilityController";
+import { isUniversalHtml5Site } from "./universal/html5";
 import { hasValidAccountToken } from "./utils/account";
 import debug from "./utils/debug";
 import { getEnvironmentInfo as getEnvironmentInfoImpl } from "./utils/environment";
@@ -382,8 +383,13 @@ export class VideoHandler {
     const useLivelyVoice =
       this.isLivelyVoiceAllowed(requestLangForApi, to as ResponseLang) &&
       this.data?.useLivelyVoice;
+    // A rotating signed CDN token is part of translationHelp but must not
+    // invalidate a previously translated video's client-side cache.
+    // The generic adapter's videoId already distinguishes source files.
     const helpStr =
-      translationHelp === undefined || translationHelp === null
+      isUniversalHtml5Site(this.site) ||
+      translationHelp === undefined ||
+      translationHelp === null
         ? ""
         : stringifyCircularSafe(translationHelp, { sortKeys: true });
     const helpHash = helpStr ? fnv1a32ToKeyPart(helpStr) : "0";
