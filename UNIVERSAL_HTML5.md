@@ -23,6 +23,16 @@ This fork now sends the stable page address as `videoData.url` and the direct
 media address in `translationHelp`, rather than using the sometimes
 short-lived signed CDN URL as the translation request's primary address.
 
+Generic HTML5 videos are now identified by a **stable** cache key instead of
+the entire signed URL. Volatile query parameters such as `v-acctoken`, `rnd`,
+`token` and `signature` are omitted from the identity. For KVS `/get_file/`
+links, where even a path segment may rotate, the page URL and media filename
+are used. The live signed link is still sent as `video_file_url` when a
+translation is requested. This prevents token renewal from repeatedly
+invalidating completed translations and from creating a new backend video ID
+for the same file. It cannot grant the Yandex service access to an IP-locked
+media file.
+
 Only direct MP4/WebM links are eligible for this documented hint. HLS/DASH,
 other URL formats, `blob:`/MSE and DRM are not implicitly supported by it.
 

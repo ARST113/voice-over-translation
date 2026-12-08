@@ -1,9 +1,13 @@
 import type { ServiceConf } from "@vot.js/ext/types/service";
 import { getVideoID } from "@vot.js/ext/utils/videoData";
 import logger from "#utils/logger.ts";
-import { isUniversalHtml5Site, resolveHtml5MediaUrl } from "../universal/html5";
 import { captureException } from "../modules/telemetry/client";
 import { getTranslationTags } from "../modules/telemetry/context";
+import {
+  getStableHtml5MediaId,
+  isUniversalHtml5Site,
+  resolveHtml5MediaUrl,
+} from "../universal/html5";
 import { GM_fetch } from "../utils/gm";
 import type { VideoObserver } from "../utils/VideoObserver";
 
@@ -60,6 +64,15 @@ function reportInitError(
 
 const RUNTIME_URL_HOSTS = new Set(["peertube", "directlink"]);
 
+function resolveUniversalVideoId(
+  video: HTMLVideoElement,
+): Promise<string | undefined> {
+  const mediaUrl = resolveHtml5MediaUrl(video);
+  return Promise.resolve(
+    mediaUrl ? getStableHtml5MediaId(video, mediaUrl) : undefined,
+  );
+}
+
 export function bindObserverListeners(
   options: BindObserverListenersOptions,
 ): void {
@@ -71,9 +84,9 @@ export function bindObserverListeners(
     findContainer,
     createVideoHandler,
     resolveVideoId = (site, video) =>
-      (isUniversalHtml5Site(site)
-      ? Promise.resolve(resolveHtml5MediaUrl(video) ?? undefined)
-      : getVideoID(site, { fetchFn: GM_fetch, video })),
+      isUniversalHtml5Site(site)
+        ? resolveUniversalVideoId(video)
+        : getVideoID(site, { fetchFn: GM_fetch, video }),
   } = options;
 
   if (boundObservers.has(videoObserver)) return;

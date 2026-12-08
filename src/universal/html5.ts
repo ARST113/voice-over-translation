@@ -40,6 +40,61 @@ export function resolveHtml5MediaUrl(video: HTMLVideoElement): string | null {
 }
 
 /**
+ * Temporary CDN access parameters must not become a video's identity.
+ * This identity is used for client cache keys and as the custom VOT videoId.
+ * The full signed URL is still passed as video_file_url to the VOT service.
+ */
+const VOLATILE_MEDIA_PARAMETERS = new Set([
+  "v-acctoken",
+  "rnd",
+  "token",
+  "access_token",
+  "expires",
+  "expiry",
+  "signature",
+  "sig",
+]);
+
+export function getStableHtml5MediaId(
+  video: HTMLVideoElement,
+  mediaUrl: string,
+): string {
+  const media = new URL(mediaUrl, video.ownerDocument.baseURI);
+  const pageAddress =
+    video.ownerDocument.location?.href ||
+    video.ownerDocument.URL ||
+    video.ownerDocument.baseURI;
+
+  // KVS /get_file/ paths embed an additional rotating access hash, so
+  // stripping only the query is insufficient. Use the actual video page and
+  // the file's filename to distinguish videos while keeping the key stable.
+  if (/^\/get_file\//i.test(media.pathname)) {
+    try {
+      const page = new URL(pageAddress);
+      const filename = media.pathname.split("/").filter(Boolean).pop();
+      if (
+        filename &&
+        ["http:", "https:"].includes(page.protocol) &&
+        isPublicHost(page.hostname)
+      ) {
+        page.hash = "";
+        return `html5:${page.href}::${media.hostname}::${filename}`;
+      }
+    } catch {
+      // Fall through to the generic URL-based identity.
+    }
+  }
+
+  for (const key of Array.from(media.searchParams.keys())) {
+    if (VOLATILE_MEDIA_PARAMETERS.has(key.toLowerCase())) {
+      media.searchParams.delete(key);
+    }
+  }
+  media.hash = "";
+  return media.href;
+}
+
+/**
  * Yandex's translationHelp API expects a stable video-page URL and a separate
  * video_file_url for MP4/WebM sources. Sending a short-lived signed media URL
  * as the video's primary URL can cause translation and subtitle lookup to fail.
@@ -51,39 +106,43 @@ export function getHtml5TranslationSource(
   video: HTMLVideoElement,
   mediaUrl: string,
 ): Pick<VideoData, "url" | "videoId" | "translationHelp"> {
+  const stableVideoId = getStableHtml5MediaId(video, mediaUrl);
   let directFile = false;
   try {
     directFile = /\.(?:mp4|webm)\/?$/i.test(new URL(mediaUrl).pathname);
   } catch {
-    return { url: mediaUrl, videoId: mediaUrl, translationHelp: null };
+    return { url: mediaUrl, videoId: stableVideoId, translationHelp: null };
   }
 
   if (!directFile) {
-    return { url: mediaUrl, videoId: mediaUrl, translationHelp: null };
+    return { url: mediaUrl, videoId: stableVideoId, translationHelp: null };
   }
 
-  const documentUrl = video.ownerDocument.location?.href ||
-    video.ownerDocument.URL || video.ownerDocument.baseURI;
+  const documentUrl =
+    video.ownerDocument.location?.href ||
+    video.ownerDocument.URL ||
+    video.ownerDocument.baseURI;
   try {
     const page = new URL(documentUrl);
     if (
       (page.protocol !== "https:" && page.protocol !== "http:") ||
       !isPublicHost(page.hostname) ||
-      page.username || page.password
+      page.username ||
+      page.password
     ) {
-      return { url: mediaUrl, videoId: mediaUrl, translationHelp: null };
+      return { url: mediaUrl, videoId: stableVideoId, translationHelp: null };
     }
     page.hash = "";
     if (page.href === mediaUrl) {
-      return { url: mediaUrl, videoId: mediaUrl, translationHelp: null };
+      return { url: mediaUrl, videoId: stableVideoId, translationHelp: null };
     }
     return {
       url: page.href,
-      videoId: mediaUrl,
+      videoId: stableVideoId,
       translationHelp: [{ target: "video_file_url", targetUrl: mediaUrl }],
     };
   } catch {
-    return { url: mediaUrl, videoId: mediaUrl, translationHelp: null };
+    return { url: mediaUrl, videoId: stableVideoId, translationHelp: null };
   }
 }
 
@@ -92,12 +151,18 @@ export function getHtml5TranslationSource(
  * The Yandex subtitles API is still queried separately: these are site tracks
  * and can be played even if that API returns no captions for a custom URL.
  */
-export function getHtml5CaptionTracks(video: HTMLVideoElement): VideoDataSubtitle[] {
+export function getHtml5CaptionTracks(
+  video: HTMLVideoElement,
+): VideoDataSubtitle[] {
   const result: VideoDataSubtitle[] = [];
   const seen = new Set<string>();
 
-  for (const track of Array.from(video.querySelectorAll<HTMLTrackElement>("track[src]"))) {
-    const kind = String(track.kind || track.getAttribute("kind") || "subtitles").toLowerCase();
+  for (const track of Array.from(
+    video.querySelectorAll<HTMLTrackElement>("track[src]"),
+  )) {
+    const kind = String(
+      track.kind || track.getAttribute("kind") || "subtitles",
+    ).toLowerCase();
     if (kind !== "captions" && kind !== "subtitles") continue;
 
     const rawUrl = track.getAttribute("src") || track.src;
@@ -113,10 +178,11 @@ export function getHtml5CaptionTracks(video: HTMLVideoElement): VideoDataSubtitl
     if (url.username || url.password || !isPublicHost(url.hostname)) continue;
     url.hash = "";
 
-    const language = (track.srclang || track.getAttribute("srclang") || "und")
-      .trim()
-      .toLowerCase()
-      .split(/[-_]/)[0] || "und";
+    const language =
+      (track.srclang || track.getAttribute("srclang") || "und")
+        .trim()
+        .toLowerCase()
+        .split(/[-_]/)[0] || "und";
     const format = /\.srt$/i.test(url.pathname) ? "srt" : "vtt";
     const key = `${language}|${format}|${url.href}`;
     if (seen.has(key)) continue;
@@ -166,5 +232,8 @@ export function isUniversalHtml5Site(site: {
   host: string;
   additionalData?: string;
 }): boolean {
-  return site.host === VideoService.custom && site.additionalData === "universal-html5";
+  return (
+    site.host === VideoService.custom &&
+    site.additionalData === "universal-html5"
+  );
 }
